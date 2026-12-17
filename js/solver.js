@@ -368,26 +368,76 @@ export function solve(p, { maxChain = 0 } = {}) {
     return best ? eliminate([best.cell], { rule: 'attack', ...best }) : false;
   }
 
-  // 5. Suppose a cat on x; follow the forced moves. If some unit ends up
-  //    with no room, x is impossible. Picks the shortest such chain.
-  function contradiction() {
+  // 5. What if. Suppose a cat on x and follow only FORCED cats (the last
+  //    box of some color, row or column), never a second choice. A test
+  //    succeeds if it hits a dead end (some unit has no box left: x is out)
+  //    or fills the whole board (x is a cat). Otherwise it proves nothing.
+  //    Every open box is tested; the step uses the dead end a person can
+  //    check most easily: fewest forced cats, then the unit that runs out
+  //    being the tightest, then x crossing out most of that unit itself.
+  //    It also records the boxes a person would be drawn to (a cat there
+  //    would leave some color, row or column one box, forcing its cat) and
+  //    how their tests go, so the walkthrough can show why they aren't used.
+
+  /** How a box hits a unit: its open boxes, and how many of them x would cross out. */
+  const hit = (x, unit) => {
+    const open = st.open(unit.kind, unit.index);
+    return { unit, open: open.length, seen: open.filter((j) => p.inZone[x * N + j]).length };
+  };
+  const lookKey = (h) => [h.open - h.seen, h.open, -h.seen];
+  const before = (a, b) => { for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] < b[k]; return false; };
+
+  /**
+   * Why x stands out to a person: a cat on it would leave some color, row
+   * or column with a single open box, so that one's cat is forced at once.
+   * The tightest such unit, or null.
+   */
+  function lookOf(x) {
     let best = null;
-    for (let x = 0; x < N; x++) {
-      if (st.s[x] !== OPEN) continue;
-      const sim = st.clone();
-      sim.place(x);
-      const chain = [];
-      let dead = sim.deadUnit();
-      while (!dead && chain.length < chainLimit) {
-        const s = sim.single();
-        if (!s) break;
-        sim.place(s.cell);
-        chain.push(s);
-        dead = sim.deadUnit();
+    for (const kind of KINDS) {
+      for (let u = 0; u < n; u++) {
+        if (st.catIn[kind][u] >= 0 || unitOf(p, kind, x) === u) continue;
+        const h = hit(x, { kind, index: u });
+        if (h.open < 2 || h.open - h.seen !== 1) continue;
+        if (!best || before(lookKey(h), lookKey(best))) best = h;
       }
-      if (dead && (!best || chain.length < best.chain.length)) best = { cell: x, chain, dead };
     }
-    return best ? eliminate([best.cell], { rule: 'contradiction', ...best }) : false;
+    return best;
+  }
+
+  /** Suppose a cat on x and follow forced cats, starting with the one its look forces. */
+  function testBox(x) {
+    const look = lookOf(x);
+    const sim = st.clone();
+    sim.place(x);
+    const chain = [];
+    let dead = sim.deadUnit();
+    while (!dead && chain.length < chainLimit) {
+      const s = !chain.length && look ? { cell: sim.open(look.unit.kind, look.unit.index)[0], unit: look.unit } : sim.single();
+      if (!s) break;
+      sim.place(s.cell);
+      chain.push(s);
+      dead = sim.deadUnit();
+    }
+    return { cell: x, look, chain, dead, outcome: dead ? 'dead' : sim.cats === n ? 'solved' : 'stuck' };
+  }
+
+  function contradiction() {
+    const tests = [];
+    for (let x = 0; x < N; x++) if (st.s[x] === OPEN) tests.push(testBox(x));
+    let best = null, bestKey = null;
+    for (const t of tests) {
+      if (t.outcome !== 'dead') continue;
+      const h = hit(t.cell, t.dead);
+      const key = [t.chain.length, h.open, -h.seen, t.cell];
+      if (!best || before(key, bestKey)) { best = t; bestKey = key; }
+    }
+    if (!best) return false;
+    const options = tests
+      .filter((t) => t.cell !== best.cell && t.look)
+      .sort((a, b) => (before(lookKey(a.look), lookKey(b.look)) ? -1 : before(lookKey(b.look), lookKey(a.look)) ? 1 : a.cell - b.cell))
+      .slice(0, 3);
+    return eliminate([best.cell], { rule: 'contradiction', cell: best.cell, chain: best.chain, dead: best.dead, look: best.look, options });
   }
 
   // 6. Last resort: take the next cat from the searched solution, choosing

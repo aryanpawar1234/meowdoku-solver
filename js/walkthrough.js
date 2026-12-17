@@ -11,7 +11,7 @@
 //
 // Text comes as tokens (see explain.js) so the page can render chips.
 
-import { OPEN, CAT, OUT, rowOf, colOf } from './solver.js';
+import { OPEN, CAT, OUT, rowOf, colOf, relation } from './solver.js';
 
 const cell = (i) => ({ t: 'cell', i });
 const reg = (g) => ({ t: 'region', g });
@@ -158,12 +158,69 @@ export function buildMoves(p, res) {
     }
   });
 
-  moves.forEach((m, k) => Object.assign(m, describe(p, m, k)));
+  moves.forEach((m, k) => Object.assign(m, describe(p, m, k, moves)));
   return { moves, stepMove, crossedIn };
 }
 
+const LETTERS = 'ABCDEFGH';
+const forced = (k) => (k === 1 ? 'one forced cat' : `${word(k)} forced cats`);
+
+/**
+ * "Where to look" for a what-if move: the boxes worth testing (a cat there
+ * would leave some color, row or column a single box, so its cat is forced
+ * and the test runs on its own). A is the one the step tests.
+ */
+function whereToLook(m) {
+  const tests = [{ cell: m.cell, look: m.look, chain: m.chain }, ...(m.options || [])];
+  return {
+    tip: ['No easy move is left, so test a box: pretend it has a cat and follow what must happen. ' +
+      'Pick a box where a cat would leave some color, row or column with just one box. ' +
+      'Then that cat is forced, and the test runs on its own with no more guessing.'],
+    items: tests.filter((t) => t.look).map((t, j) => ({
+      label: LETTERS[j],
+      cell: t.cell,
+      chosen: j === 0,
+      text: ['A cat here leaves ', ...unitTokens(t.look.unit), ' just one box, ', cell(t.chain[0].cell), '.'],
+    })),
+  };
+}
+
+/** "Why not the others?": how each other test turns out, next to the one used. */
+function whyNotOthers(m, moves) {
+  if (!m.options?.length) return null;
+  const j = m.chain.length;
+  const items = m.options.map((o, i) => {
+    const k = o.chain.length;
+    let verdict, kind, why;
+    if (o.outcome === 'stuck') {
+      verdict = 'Proves nothing';
+      kind = 'stuck';
+      why = [cap(forced(k)), ', then nothing else is forced and nothing has run out. ', cell(o.cell), ' could still go either way.'];
+    } else if (o.outcome === 'solved') {
+      const at = moves.findIndex((mv) => mv.kind === 'cat' && mv.cell === o.cell);
+      verdict = k > j ? 'Finds a cat, but longer' : 'Finds a cat';
+      kind = 'solved';
+      why = ['Its forced cats fill the whole board, so ', cell(o.cell), ' really is a cat', ...(at >= 0 ? [', as ', moveRef(at), ' shows'] : []), '.',
+        ...(k > j ? [' But that takes ', forced(k), ', and A needs only ', word(j), '.'] : [' Either test would do.'])];
+    } else if (k > j) {
+      verdict = 'Works, but longer';
+      kind = 'longer';
+      why = ['Also a dead end: ', ...unitTokens(o.dead), ' runs out, so ', cell(o.cell), ' can’t hold a cat either. But it takes ', forced(k), ', and A needs only ', word(j), '.'];
+    } else {
+      verdict = 'Works just as well';
+      kind = 'same';
+      why = [cap(forced(k)), ', then ', ...unitTokens(o.dead), ' runs out, so ', cell(o.cell), ' can’t hold a cat either. Either test would do.'];
+    }
+    return { label: LETTERS[i + 1], cell: o.cell, verdict, kind, why, option: i };
+  });
+  return {
+    intro: ['A test pays off in one of two ways: it hits a dead end, so the box can’t hold a cat, or its forced cats fill the whole board, so the box is a cat. If the forced cats run out first, the test proves nothing.'],
+    items,
+  };
+}
+
 /** Title, body and highlights for one move. */
-function describe(p, m, k) {
+function describe(p, m, k, moves) {
   const n = p.n;
   const depsText = m.deps.length
     ? (m.kind === 'cat'
@@ -288,10 +345,123 @@ function describe(p, m, k) {
       title: ['What if ', cell(m.cell), ' had a cat?'],
       body,
       depsText: [],
-      focus: { units: [m.dead], cells: [], ring: [], ghosts: m.chain.map((c) => c.cell) },
+      where: whereToLook(m),
+      whyNot: whyNotOthers(m, moves),
+      focus: {
+        units: [m.dead], cells: [], ring: [], ghosts: m.chain.map((c) => c.cell),
+        marks: [m.cell, ...(m.options || []).map((o) => o.cell)].map((c, j) => ({ cell: c, label: LETTERS[j] })),
+      },
     };
   }
   return { tag: '', title: ['Cross out'], body: [], depsText: [], focus: { units: [], cells: [], ring: [] } };
+}
+
+/**
+ * The "Explain" animation for a what-if or would-block move: play the
+ * supposition out on the board, box by box, until some color, row or
+ * column (the one being watched) has nowhere left for its cat.
+ *
+ * With `option` (an index into m.options) it plays one of the other boxes
+ * a person might have tested instead, ending however that test ends: a
+ * dead end, the whole board filled, or stuck with nothing forced. Those
+ * end back on the real board, with nothing crossed out.
+ *
+ * `before` is the board state before the move. Returns
+ *   { watch, title, beats: [{ say }], frames: [...] }
+ * where `watch` is the unit to keep an eye on (null when there is none)
+ * and every frame is a picture to show for `delay` ms:
+ *   base     the real board (0 open, 1 cat, 2 crossed)
+ *   hypCats  pretend cats, hypOut pretend crosses (newest: the latest one)
+ *   tested   the box being tested, lit: boxes to keep lit
+ *   left     open boxes the watched unit still has, dead: it has none
+ *   fresh    real crosses that just appeared, beat: index into beats
+ */
+export function whatIfFrames(p, before, m, { option = -1, slow = 1800, step = 170, dead = 2600 } = {}) {
+  const alt = option >= 0 ? m.options[option] : null;
+  const tests = alt ? [alt]
+    : m.rule === 'contradiction' ? [{ cell: m.cell, chain: m.chain, dead: m.dead, outcome: 'dead' }]
+    : m.cells.map((c) => ({ cell: c, chain: [], dead: m.victim, outcome: 'dead' }));
+  const watch = alt ? (alt.outcome === 'dead' ? alt.dead : null) : m.rule === 'contradiction' ? m.dead : m.victim;
+  const watchCells = watch ? p.units[watch.kind][watch.index] : [];
+  const who = watch ? unitTokens(watch) : [];
+  const Who = watch && watch.kind !== 'region' ? [cap(who[0])] : who;
+  const ORDER = { row: 0, col: 1, touch: 2, region: 3 };
+  const base = before.slice();
+  const beats = [];
+  const frames = [];
+
+  for (const t of tests) {
+    const x = t.cell;
+    const hyp = base.slice();
+    const hypCats = [], hypOut = [];
+    const left = () => (watch ? watchCells.filter((j) => hyp[j] === OPEN).length : -1);
+    const litFor = (c) => [...new Set([...watchCells, ...hypCats, ...p.zone[c], c])];
+    const frame = (o) => frames.push({
+      base: base.slice(), hypCats: hypCats.slice(), hypOut: hypOut.slice(), newest: -1, tested: x,
+      left: left(), dead: false, fresh: [], lit: [], beat: beats.length - 1, delay: slow, ...o,
+    });
+    const crossOut = (c) => {
+      const cells = p.zone[c].filter((j) => j !== c && hyp[j] === OPEN)
+        .sort((a, b) => ORDER[relation(p, c, a)] - ORDER[relation(p, c, b)] || a - b);
+      const lost = cells.filter((j) => watchCells.includes(j)).length;
+      const say = [hypCats.length === 1 ? 'A cat there rules out the open boxes in its row, column and color, and the boxes touching it.' : 'Cross out around it.'];
+      const all = lost === left();
+      if (lost) say.push(` That takes out ${all ? (lost === 1 ? 'the last' : `the last ${word(lost)}`) : word(lost)} of `, ...who, '’s boxes.');
+      beats.push({ say });
+      cells.forEach((j, i) => {
+        hyp[j] = OUT;
+        hypOut.push(j);
+        frame({ newest: j, lit: litFor(c), delay: i === cells.length - 1 ? slow : step });
+      });
+      if (!cells.length) frame({ lit: litFor(c) });
+    };
+    const suppose = (c) => {
+      hyp[c] = CAT;
+      hypCats.push(c);
+      frame({ lit: litFor(c) });
+      crossOut(c);
+    };
+    const backToBoard = (say) => {
+      beats.push({ say });
+      hypCats.length = 0;
+      hypOut.length = 0;
+      hyp.set(base);
+      frame({ lit: [x] });
+    };
+
+    beats.push({ say: ['Suppose a cat went on ', cell(x), '.'] });
+    suppose(x);
+    for (const c of t.chain) {
+      beats.push({ say: ['Now ', ...unitTokens(c.unit), ' has only one box left, ', cell(c.cell), ', so its cat would have to go there.'] });
+      suppose(c.cell);
+    }
+    if (t.outcome === 'dead') {
+      beats.push({ say: [...Who, ' has no box left for its cat. That can’t happen!'] });
+      frame({ dead: true, lit: [...watchCells, ...hypCats], delay: dead });
+    }
+    if (!alt) {
+      beats.push({ say: ['So ', cell(x), ' can’t hold a cat: cross it out.'] });
+      base[x] = OUT;
+      hypCats.length = 0;
+      hypOut.length = 0;
+      hyp.set(base);
+      frame({ fresh: [x], lit: [x, ...watchCells] });
+      continue;
+    }
+    const k = t.chain.length, j = m.chain.length;
+    if (t.outcome === 'stuck') {
+      beats.push({ say: ['Now no color, row or column is down to one box, and none has run out. Nothing else is forced.'] });
+      frame({ lit: [...base.keys()], delay: dead }); // the whole board: nothing is down to one box
+      backToBoard(['So this test proves nothing: ', cell(x), ' could still go either way. Back to the real board, with nothing crossed out.']);
+    } else if (t.outcome === 'solved') {
+      beats.push({ say: ['Every row, column and color has its cat now, and none of them touch!'] });
+      frame({ lit: [...base.keys()], delay: dead });
+      backToBoard(['So ', cell(x), ' really is a cat. ', ...(k > j ? [`That works too, but it took ${forced(k)}, and A needs only ${word(j)}.`] : ['That works just as well.']), ' Back to the real board.']);
+    } else {
+      backToBoard(['So ', cell(x), ' can’t hold a cat either. ', ...(k > j ? [`That works too, but it took ${forced(k)}, and A needs only ${word(j)}.`] : ['That works just as well.']), ' Back to the real board.']);
+    }
+  }
+  return { watch, title: ['What if ', cell(tests[0].cell), ' had a cat?'], beats, frames };
 }
 
 export { OPEN, CAT, OUT };

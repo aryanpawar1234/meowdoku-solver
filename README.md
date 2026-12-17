@@ -24,6 +24,10 @@ The board is redrawn clean, and each press of **›** makes one move, in the ord
 
 Each move lights up what it's about (the rows, columns or colors it uses, or a new cat's row, column and the boxes around it) and shades the rest of the board. The boxes it crossed out get a fresh ✕. When a move only works because of an earlier one, the panel says so with a link back to that step. Tap a cat to light up its row, column and the boxes around it, or tap a crossed box to jump to the step that crossed it out. **Next cat** skips ahead to the next cat, and the arrow keys work too.
 
+**What if** and **Would block** steps have an **Explain** button that plays the idea out on the board, slowly: a pretend cat goes on the tested box, pink ✕ marks cross out everything it rules out one box at a time, any cats that are then forced follow, and a counter shows the color, row or column that runs out of boxes until it hits zero and flashes. Then the board goes back to normal and the tested box gets its real ✕. Space pauses and Esc stops.
+
+**What if** steps also teach how to pick the box to test. **Where to look** lists the boxes worth testing, lettered A to D on the board: each one would leave some color, row or column with a single box, so the next cat is forced and the test runs without more guessing. A is the one the step tests. **Why not the others?** says how each other test would go. A test pays off if it hits a dead end (the box is crossed out) or its forced cats fill the whole board (the box is a cat). If the forced cats run out first, it proves nothing. Each option has a **Show** button that plays its test on the board, then puts the board back.
+
 ### Why this cat?
 
 Tap a cat on the solved board to light up its color, row, column and the boxes around it, and to see the move that puts it there and, for every other box of its color (or row, or column), what ruled it out. Tap a reason, or a numbered ✕ on the board, to see what it points at, or follow its **step** link into the walkthrough.
@@ -56,10 +60,10 @@ The solver keeps track of which boxes can still hold a cat and always uses the s
 | Locked to a line | All of a color's open cells are in one row, so that row's cat is that color (and the reverse). |
 | Would block | A cat on this cell would leave some color, row or column with nowhere to go. |
 | Group lock | *k* colors squeezed into the same *k* rows use those rows up (and the reverse, and the same with columns). |
-| What if | Suppose a cat here, follow the forced moves, reach a dead end. |
+| What if | Suppose a cat on a box that would force another cat, follow only forced cats, reach a dead end. Every open box is tested this way; the step uses the shortest dead end and shows how the other likely boxes would have gone. |
 | Tested | Last resort when nothing else works: try each option with a search. In testing on hundreds of generated 5×5 to 11×11 boards this was never needed. |
 
-[js/walkthrough.js](js/walkthrough.js) turns that record into the step-by-step moves: a cat placement becomes two moves (the cat, then the cross-outs around it), runs of "would block" moves against the same color merge into one, and every move knows the board after it and which earlier moves it relied on.
+[js/walkthrough.js](js/walkthrough.js) turns that record into the step-by-step moves: a cat placement becomes two moves (the cat, then the cross-outs around it), runs of "would block" moves against the same color merge into one, and every move knows the board after it and which earlier moves it relied on. It also builds the frames of the **Explain** animation by replaying the solver's what-if on a copy of the board, and the same for each of the other boxes listed under **Why not the others?**.
 
 [js/explain.js](js/explain.js) turns the same record into the explanation for each cat: the unit where it was the last open box, and for every other box of that unit, the move that ruled it out. Explanations are built from tokens, so the page can render boxes and colors as chips and highlight them on the board.
 

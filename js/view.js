@@ -165,19 +165,28 @@ function crossMark(b, cls = '') {
     `<path class="xw" d="${d}" stroke-width="${f(b.s * 0.13)}"/></g>`;
 }
 
+/** A pretend ✕ for the "what if" animation: pink with a white halo. */
+function hypCross(b, cls = '') {
+  const a = b.s * 0.19;
+  const d = `M${f(-a)} ${f(-a)}L${f(a)} ${f(a)}M${f(-a)} ${f(a)}L${f(a)} ${f(-a)}`;
+  return `<g class="xg hx ${cls}" transform="translate(${f(b.cx)} ${f(b.cy)})">` +
+    `<path class="xh" d="${d}" stroke-width="${f(b.s * 0.2)}"/>` +
+    `<path class="xp" d="${d}" stroke-width="${f(b.s * 0.11)}"/></g>`;
+}
+
 /**
  * Walkthrough view: a clean redraw of the board (so marks in the screenshot
  * don't get in the way) showing the position after move `pos` (0 = start).
  * Boxes changed by that move are highlighted; tapping a cat or a crossed box
  * jumps to the move that put it there.
  */
-export function overlaySteps(board, walk, pos, palette, peek = -1) {
+export function overlaySteps(board, walk, pos, palette, peek = -1, frame = null) {
   const { box, n } = board;
   const s = box.w / n;
   const N = n * n;
   const m = pos > 0 ? walk.moves[pos - 1] : null;
-  const state = m ? m.after : new Uint8Array(N);
-  const fresh = new Set(m && peek < 0 ? m.fresh : []);
+  const state = frame ? frame.base : m ? m.after : new Uint8Array(N);
+  const fresh = new Set(frame ? frame.fresh : m && peek < 0 ? m.fresh : []);
   const catMove = new Map();
   walk.moves.forEach((mv, k) => { if (mv.kind === 'cat') catMove.set(mv.cell, k); });
   let out = `<rect class="sb-card" x="${f(box.x - s * 0.08)}" y="${f(box.y - s * 0.08)}" width="${f(box.w + s * 0.16)}" height="${f(box.h + s * 0.16)}" rx="${f(s * 0.22)}"/>`;
@@ -186,14 +195,14 @@ export function overlaySteps(board, walk, pos, palette, peek = -1) {
   // columns / colors it talks about, the boxes it changes, and around a new
   // cat its reach. A tapped cat (peek) shows its reach instead.
   const none = { units: [], cells: [], ring: [] };
-  const focus = peek >= 0 ? { units: [], cells: [], ring: [peek], reach: peek } : m?.focus || none;
-  const hl = new Set([...fresh, ...focus.ring, ...(focus.ghosts || [])]);
+  const focus = frame ? none : peek >= 0 ? { units: [], cells: [], ring: [peek], reach: peek } : m?.focus || none;
+  const hl = new Set(frame ? frame.lit : [...fresh, ...focus.ring, ...(focus.ghosts || []), ...(focus.marks || []).map((mk) => mk.cell)]);
   for (const u of focus.units) for (const i of unitCells(board, u)) hl.add(i);
   if (focus.reach !== undefined) for (const i of reachCells(board, focus.reach)) hl.add(i);
 
   for (let i = 0; i < N; i++) {
     const t = tile(board, i, 0.045);
-    const goto = state[i] === 2 ? walk.crossedIn[i] : state[i] === 1 ? catMove.get(i) : -1;
+    const goto = frame ? -1 : state[i] === 2 ? walk.crossedIn[i] : state[i] === 1 ? catMove.get(i) : -1;
     out += `<rect class="sb-tile${goto >= 0 ? ' linked' : ''}" ${goto >= 0 ? `data-goto="${goto + 1}"` : ''} x="${f(t.x)}" y="${f(t.y)}" width="${f(t.w)}" height="${f(t.w)}" rx="${f(t.r)}" fill="${palette[board.regions[i]]}"/>`;
   }
 
@@ -208,7 +217,7 @@ export function overlaySteps(board, walk, pos, palette, peek = -1) {
   }
 
   // everything else is shaded
-  if (focus.units.length || focus.reach !== undefined) {
+  if (frame || focus.units.length || focus.reach !== undefined) {
     let d = '';
     for (let i = 0; i < N; i++) {
       if (hl.has(i)) continue;
@@ -218,9 +227,37 @@ export function overlaySteps(board, walk, pos, palette, peek = -1) {
     out += `<path class="sb-wash" d="${d}"/>`;
   }
 
+  if (frame) {
+    // the pretend play: crosses, the watched unit flashing once it's empty, cats
+    for (const i of frame.hypOut) out += hypCross(cellBox(board, i), i === frame.newest ? 'fresh' : '');
+    if (frame.dead) {
+      for (const i of board.regions.keys()) {
+        if (!frame.lit.includes(i) || frame.hypCats.includes(i)) continue;
+        const t = tile(board, i, 0.045);
+        out += `<rect class="sb-dead" x="${f(t.x)}" y="${f(t.y)}" width="${f(t.w)}" height="${f(t.w)}" rx="${f(t.r)}"/>`;
+      }
+    }
+    frame.hypCats.forEach((i, k) => {
+      const b = cellBox(board, i);
+      const popping = frame.newest < 0 && !frame.dead && k === frame.hypCats.length - 1;
+      out += `<g class="sb-cat hyp${k === 0 ? ' tested' : ''}${popping ? ' fresh' : ''}" transform="translate(${f(b.cx)} ${f(b.cy)})">` +
+        `<circle class="sb-ring" r="${f(s * 0.47)}"/>` +
+        `<use href="#cat" x="${f(-s * 0.4)}" y="${f(-s * 0.4)}" width="${f(s * 0.8)}" height="${f(s * 0.8)}"/>` +
+        (k === 0 ? `<g class="sb-q"><circle cx="${f(s * 0.32)}" cy="${f(-s * 0.32)}" r="${f(s * 0.16)}"/><text x="${f(s * 0.32)}" y="${f(-s * 0.32)}" font-size="${f(s * 0.22)}">?</text></g>` : '') +
+        '</g>';
+    });
+  }
+
   for (const i of focus.ghosts || []) {
     const b = cellBox(board, i);
     out += `<g class="sb-ghost" transform="translate(${f(b.cx)} ${f(b.cy)})"><use href="#cat" x="${f(-s * 0.37)}" y="${f(-s * 0.37)}" width="${f(s * 0.74)}" height="${f(s * 0.74)}"/></g>`;
+  }
+
+  // what-if steps: letters on the boxes worth testing (A is the one tested)
+  for (const mk of focus.marks || []) {
+    const b = cellBox(board, mk.cell);
+    out += `<g class="sb-mark${mk.label === 'A' ? ' main' : ''}" transform="translate(${f(b.x + s * 0.24)} ${f(b.y + s * 0.24)})">` +
+      `<circle r="${f(s * 0.18)}"/><text font-size="${f(s * 0.24)}">${mk.label}</text></g>`;
   }
 
   for (let i = 0; i < N; i++) {

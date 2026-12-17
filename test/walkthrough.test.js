@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPuzzle, solve, CAT, OUT } from '../js/solver.js';
-import { buildMoves, cellRanges, clearGroups } from '../js/walkthrough.js';
+import { createPuzzle, solve, CAT, OUT, OPEN } from '../js/solver.js';
+import { buildMoves, cellRanges, clearGroups, whatIfFrames } from '../js/walkthrough.js';
 import { toText } from '../js/explain.js';
 import { generatePuzzle } from '../js/generate.js';
 
@@ -95,4 +95,99 @@ test('clearGroups splits a clear move into row, column and touching boxes', () =
   assert.equal(byLabel['Column 3'], 'R1–R7, R9–R10');
   assert.ok(byLabel.Touching.includes('R7 C2') && byLabel.Touching.includes('R9 C4'));
   assert.equal(groups.reduce((a, g) => a + g.text.split(', ').length, 0) > 0, true);
+});
+
+test('Explain plays a what-if out until the watched unit is empty, then ends on the real board', () => {
+
+  let seen = { contradiction: 0, attack: 0 };
+  for (const [n, seed] of [[8, 6], [9, 38], [8, 7310], [10, 33], [11, 3]]) {
+    const { grid } = generatePuzzle(n, seed);
+    const p = createPuzzle(grid);
+    const { moves } = buildMoves(p, solve(p));
+    moves.forEach((m, k) => {
+      if (m.rule !== 'contradiction' && m.rule !== 'attack') return;
+      seen[m.rule]++;
+      const before = k > 0 ? moves[k - 1].after : new Uint8Array(p.N);
+      const { watch, beats, frames } = whatIfFrames(p, before, m);
+      const tested = m.rule === 'contradiction' ? [m.cell] : m.cells;
+      assert.deepEqual(watch, m.rule === 'contradiction' ? m.dead : m.victim);
+      // one dead end per tested box, and the watched unit really is empty there
+      const deads = frames.filter((f) => f.dead);
+      assert.equal(deads.length, tested.length);
+      for (const f of deads) assert.equal(f.left, 0);
+      // pretend crosses only land on boxes that were open, never on the real board
+      for (const f of frames) {
+        for (const j of f.hypOut) assert.equal(before[j], OPEN);
+        assert.ok(f.beat >= 0 && f.beat < beats.length);
+        assert.ok(f.delay > 0);
+      }
+      // a what-if's forced cats appear in the solver's order
+      if (m.rule === 'contradiction') assert.deepEqual(deads[0].hypCats, [m.cell, ...m.chain.map((c) => c.cell)]);
+      // and it all ends on the board as it is after the move
+      assert.deepEqual([...frames.at(-1).base], [...m.after]);
+      assert.deepEqual(frames.at(-1).hypOut, []);
+    });
+  }
+  assert.ok(seen.contradiction > 0 && seen.attack > 0);
+});
+
+test('What if steps say where to look, and how the other boxes’ tests would go', () => {
+  const kinds = new Set();
+  for (const [n, seed] of [[8, 6], [9, 38], [10, 33], [11, 3]]) {
+    const { grid } = generatePuzzle(n, seed);
+    const p = createPuzzle(grid);
+    const res = solve(p);
+    const solution = new Set(res.solution);
+    const { moves } = buildMoves(p, res);
+    const units = ['region', 'row', 'col'].flatMap((kind) => p.units[kind]);
+    moves.forEach((m, k) => {
+      if (m.rule !== 'contradiction') return;
+      const before = k > 0 ? moves[k - 1].after : new Uint8Array(p.N);
+      const open = (cells, s) => cells.filter((j) => s[j] === OPEN);
+
+      // A is the box tested, and every listed box really leaves some unit one box
+      assert.equal(m.where.items[0].cell, m.cell);
+      assert.equal(m.where.items[0].label, 'A');
+      assert.deepEqual(m.focus.marks.map((mk) => mk.cell), m.where.items.map((it) => it.cell));
+      for (const t of [{ cell: m.cell, look: m.look, chain: m.chain }, ...m.options]) {
+        const cells = open(p.units[t.look.unit.kind][t.look.unit.index], before);
+        const kept = cells.filter((j) => !p.inZone[t.cell * p.N + j]);
+        assert.ok(cells.length >= 2);
+        assert.deepEqual(kept, [t.chain[0].cell]);
+      }
+
+      // each other box plays out to its verdict, then the board is put back
+      m.options.forEach((o, i) => {
+        const item = m.whyNot.items[i];
+        kinds.add(item.kind);
+        const { watch, frames } = whatIfFrames(p, before, m, { option: i });
+        assert.deepEqual([...frames.at(-1).base], [...before]);
+        assert.deepEqual(frames.at(-1).hypCats, []);
+        const last = frames.filter((f) => f.hypCats.length).at(-1);
+        assert.deepEqual(last.hypCats, [o.cell, ...o.chain.map((c) => c.cell)]);
+        const hyp = before.slice();
+        for (const j of last.hypOut) hyp[j] = OUT;
+        for (const j of last.hypCats) hyp[j] = CAT;
+        const free = units.filter((u) => !u.some((j) => hyp[j] === CAT)).map((u) => open(u, hyp).length);
+        if (o.outcome === 'dead') {
+          assert.deepEqual(watch, o.dead);
+          assert.equal(frames.filter((f) => f.dead).length, 1);
+          assert.ok(free.includes(0));
+          assert.equal(item.kind, o.chain.length > m.chain.length ? 'longer' : 'same');
+        } else {
+          assert.equal(watch, null);
+          assert.equal(frames.filter((f) => f.dead).length, 0);
+          if (o.outcome === 'stuck') {
+            assert.equal(item.kind, 'stuck');
+            assert.ok(free.length > 0 && free.every((c) => c >= 2)); // nothing forced, nothing run out
+          } else {
+            assert.equal(item.kind, 'solved');
+            assert.equal(free.length, 0);
+            assert.ok(last.hypCats.every((j) => solution.has(j)) && solution.has(o.cell));
+          }
+        }
+      });
+    });
+  }
+  assert.deepEqual([...kinds].sort(), ['longer', 'same', 'solved', 'stuck']);
 });

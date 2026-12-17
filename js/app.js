@@ -5,7 +5,7 @@ import { nameColors, toHex, vivid } from './color.js';
 import { generatePuzzle, rng } from './generate.js';
 import { renderBoard } from './sample-board.js';
 import { overlaySolve, overlayEdit, overlaySteps, frameFor } from './view.js';
-import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
+import { buildMoves, cellRanges, clearGroups, whatIfFrames } from './walkthrough.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -33,6 +33,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     walk: null, // { moves, stepMove, crossedIn } from walkthrough.js
     pos: 0, // walkthrough position: 0 = start, k = after move k
     peek: -1, // walkthrough: the tapped cat whose reach is shown, -1 for none
+    anim: null, // walkthrough: the "Explain" animation playing, see startExplain
   };
   let editFrame = null; // viewBox kept steady while the grid is being dragged
   let dragging = null; // active corner-handle drag
@@ -114,6 +115,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     S.sel = -1;
     S.reason = -1;
     S.backup = null;
+    stopAnim(false);
     S.walk = null;
     S.view = 'cats';
     S.pos = 0;
@@ -156,6 +158,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     S.backup = null;
     S.result = res;
     S.cats = explain(p, res);
+    stopAnim(false);
     S.walk = buildMoves(p, res);
     S.view = 'cats';
     S.pos = 0;
@@ -249,6 +252,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
       $('sCat').disabled = !S.walk.moves.some((m, j) => j >= S.pos && m.kind === 'cat');
     }
     $('caption').textContent = stepping ? stepCaption() : S.caption;
+    if (S.anim) updateAnimPanel(); // its caption follows the animation
     try {
       window.claude?.hot?.snapshot?.(() => (S.source === 'sample' ? { seed: S.seed, sel: S.sel, view: S.view, pos: S.pos } : {}));
     } catch { /* optional */ }
@@ -258,7 +262,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     if (S.mode === 'edit') {
       overlay.innerHTML = overlayEdit(S.board, shownPalette());
     } else if (S.view === 'steps') {
-      overlay.innerHTML = overlaySteps(S.board, S.walk, S.pos, shownPalette(), S.peek);
+      overlay.innerHTML = overlaySteps(S.board, S.walk, S.pos, shownPalette(), S.peek, S.anim ? S.anim.frames[S.anim.i] : null);
     } else {
       overlay.innerHTML = overlaySolve(S.board, S.cats, S.sel, S.reason, {
         cell: (i) => cellName(S.board.n, i),
@@ -355,7 +359,137 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     render();
   }
 
+  // --------------------------------------------- the "Explain" animation --
+
+  const EXPLAINED = new Set(['contradiction', 'attack']);
+  const LETTERS = 'ABCDEFGH';
+  const PLAY_ICON = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+  const unitHTML = (u, capital) => (u.kind === 'region' ? swatch(u.index) : `${capital ? (u.kind === 'row' ? 'Row' : 'Column') : u.kind === 'row' ? 'row' : 'column'} ${u.index + 1}`);
+
+  function startExplain(option = -1) {
+    const k = S.pos;
+    const m = S.walk.moves[k - 1];
+    if (!m || !EXPLAINED.has(m.rule) || (option >= 0 && !m.options?.[option])) return;
+    stopAnim(false);
+    const before = k > 1 ? S.walk.moves[k - 2].after : new Uint8Array(S.puzzle.N);
+    S.peek = -1;
+    S.anim = { k, m, option, ...whatIfFrames(S.puzzle, before, m, { option }), i: 0, playing: true, timer: 0 };
+    render();
+    schedule();
+  }
+
+  function schedule() {
+    const a = S.anim;
+    clearTimeout(a.timer);
+    if (a.playing) a.timer = setTimeout(tick, a.frames[a.i].delay);
+  }
+
+  function tick() {
+    const a = S.anim;
+    if (!a) return;
+    if (a.i < a.frames.length - 1) a.i++;
+    if (a.i === a.frames.length - 1) a.playing = false;
+    renderOverlay();
+    updateAnimPanel();
+    schedule();
+  }
+
+  function togglePlay() {
+    const a = S.anim;
+    if (!a) return;
+    if (a.i === a.frames.length - 1) { a.i = 0; a.playing = true; } // play again from the start
+    else a.playing = !a.playing;
+    renderOverlay();
+    updateAnimPanel();
+    schedule();
+  }
+
+  function stopAnim(rerender = true) {
+    if (!S.anim) return;
+    clearTimeout(S.anim.timer);
+    const back = S.anim.option >= 0 ? 'whyNot' : '';
+    S.anim = null;
+    if (!rerender) return;
+    render();
+    if (back) $(back)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderAnimPanel() {
+    const a = S.anim;
+    panel.innerHTML = `
+      <div class="steps explaining">
+        <div class="top">
+          <button class="link" id="animStop" type="button">← Back to step ${a.k}</button>
+        </div>
+        <p class="tagline"><span class="kind cross">${esc(a.m.tag)}</span>${a.option >= 0 ? `<span class="kind alt">Option ${LETTERS[a.option + 1]}</span>` : ''}</p>
+        <h2 class="headline">${tokensHTML(a.option >= 0 ? a.title : a.m.title)}</h2>
+        <p class="watch" id="watch"${a.watch ? '' : ' hidden'}></p>
+        <ol class="beats">${a.beats.map((b) => `<li>${tokensHTML(b.say)}</li>`).join('')}</ol>
+        <div class="row">
+          <button class="btn primary" id="animPlay" type="button"></button>
+          <button class="btn" id="animStop2" type="button">Done</button>
+        </div>
+      </div>`;
+    updateAnimPanel();
+  }
+
+  function updateAnimPanel() {
+    const a = S.anim;
+    const f = a.frames[a.i];
+    const watch = $('watch');
+    if (!watch) return;
+    if (a.watch) {
+      const left = `${f.left === 0 ? 'no boxes' : `${f.left} ${f.left === 1 ? 'box' : 'boxes'}`} left`;
+      watch.classList.toggle('zero', f.left === 0);
+      watch.innerHTML = `Watch ${unitHTML(a.watch)}:&nbsp;<b>${left}</b>`;
+      const name = a.watch.kind === 'region' ? S.names[a.watch.index] : `${a.watch.kind === 'row' ? 'Row' : 'Column'} ${a.watch.index + 1}`;
+      $('caption').textContent = `${a.m.tag} · watch ${name}: ${left}`;
+    } else {
+      $('caption').textContent = `${a.m.tag} · option ${LETTERS[a.option + 1]}: ${f.hypCats.length ? `${f.hypCats.length} pretend ${f.hypCats.length === 1 ? 'cat' : 'cats'}` : 'the real board'}`;
+    }
+    const items = panel.querySelectorAll('.beats li');
+    items.forEach((li, j) => {
+      li.classList.toggle('past', j < f.beat);
+      li.classList.toggle('now', j === f.beat);
+    });
+    const end = a.i === a.frames.length - 1;
+    $('animPlay').innerHTML = a.playing ? 'Pause' : end ? `${PLAY_ICON}Play again` : `${PLAY_ICON}Play`;
+    if (a.i === 0 || items[f.beat]?.dataset.seen !== '1') {
+      items[f.beat]?.setAttribute('data-seen', '1');
+      items[f.beat]?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  const badge = (label, main) => `<span class="badge${main ? ' main' : ''}" aria-hidden="true">${label}</span>`;
+
+  /** What if: the boxes worth testing, and why (A is the one tested). */
+  function whereHTML(w) {
+    const items = w.items.map((it) => `
+      <li class="opt${it.chosen ? ' main' : ''}">${badge(it.label, it.chosen)}
+        <span class="ob"><span class="meta"><span class="cell">${cellName(S.board.n, it.cell)}</span>${it.chosen ? '<span class="verdict used">Tested here</span>' : ''}</span>
+        <span class="txt">${tokensHTML(it.text)}</span></span></li>`).join('');
+    return `
+      <h3 class="wi-h">Where to look</h3>
+      <p class="wi-tip">${tokensHTML(w.tip)}</p>
+      <ol class="opts" aria-label="Boxes worth testing">${items}</ol>`;
+  }
+
+  /** What if: how each of the other boxes' tests would go. */
+  function whyNotHTML(w) {
+    const names = w.items.map((it) => it.label);
+    const items = w.items.map((it) => `
+      <li class="opt">${badge(it.label)}
+        <span class="ob"><span class="meta"><span class="cell">${cellName(S.board.n, it.cell)}</span><span class="verdict ${it.kind}">${esc(it.verdict)}</span></span>
+        <span class="txt">${tokensHTML(it.why)}</span></span>
+        <button class="btn small" data-opt="${it.option}" type="button" aria-label="Show option ${it.label} on the board">${PLAY_ICON}Show</button></li>`).join('');
+    return `
+      <h3 class="wi-h" id="whyNot">Why not ${names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0]}?</h3>
+      <p class="wi-tip">${tokensHTML(w.intro)}</p>
+      <ol class="opts" aria-label="The other boxes">${items}</ol>`;
+  }
+
   function renderStepsPanel() {
+    if (S.anim) return renderAnimPanel();
     if (S.peek >= 0) return renderPeekPanel();
     const { moves } = S.walk;
     const M = moves.length;
@@ -375,11 +509,16 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
       } else if (m.kind === 'cross') {
         crossed = `<li><span>${esc(cellRanges(n, m.removed).join(', '))}</span></li>`;
       }
+      const explain = EXPLAINED.has(m.rule) ? `<div class="row tight"><button class="btn primary" id="explain" type="button">${PLAY_ICON}Explain</button><span class="muted small">Plays it out on the board, box by box.</span></div>` : '';
       inner = `
         <p class="tagline"><span class="kind ${m.kind}">${esc(m.tag)}</span></p>
         <h2 class="headline">${tokensHTML(m.title)}</h2>
+        ${m.where ? whereHTML(m.where) : ''}
+        ${m.where ? `<h3 class="wi-h">Testing A</h3>` : ''}
         <p class="body">${tokensHTML(m.body)}</p>
+        ${explain}
         ${crossed ? `<div class="crossed"><span class="label">Crossed out: ${m.removed.length} ${m.removed.length === 1 ? 'box' : 'boxes'}</span><ul>${crossed}</ul></div>` : ''}
+        ${m.whyNot ? whyNotHTML(m.whyNot) : ''}
         ${m.depsText.length ? `<p class="deps">${tokensHTML(m.depsText)}</p>` : ''}
         ${k === M ? `<p class="done">All ${n} cats found. Solved!</p>` : ''}`;
     }
@@ -402,6 +541,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
 
   function goTo(pos) {
     if (!S.walk) return;
+    stopAnim(false);
     const entering = S.view !== 'steps';
     S.view = 'steps';
     S.sel = -1;
@@ -416,6 +556,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
   }
 
   function exitSteps() {
+    stopAnim(false);
     S.view = 'cats';
     S.peek = -1;
     render();
@@ -522,6 +663,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
 
   svg.addEventListener('click', (e) => {
     if (S.mode === 'solve' && S.view === 'steps') {
+      if (S.anim) return;
       const c = e.target.closest('[data-cell]');
       if (c) return peek(Number(c.dataset.cell));
       const g = e.target.closest('[data-goto]');
@@ -600,6 +742,7 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     if (t.dataset.goto !== undefined) return goTo(Number(t.dataset.goto));
     if (t.dataset.cat !== undefined) return selectCat(Number(t.dataset.cat));
     if (t.dataset.r !== undefined) return setReason(Number(t.dataset.r));
+    if (t.dataset.opt !== undefined) return startExplain(Number(t.dataset.opt));
     if (t.dataset.brush !== undefined) {
       S.brush = Number(t.dataset.brush);
       return renderEditPanel();
@@ -608,6 +751,9 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
       case 'back': return selectCat(-1);
       case 'exitSteps': return exitSteps();
       case 'unpeek': return peek(S.peek);
+      case 'explain': return startExplain(-1);
+      case 'animPlay': return togglePlay();
+      case 'animStop': case 'animStop2': return stopAnim();
       case 'prev': return selectCat(Math.max(0, S.sel - 1));
       case 'next': return selectCat(Math.min(S.cats.length - 1, S.sel + 1));
       case 'copy': return copySolution();
@@ -637,6 +783,8 @@ import { buildMoves, cellRanges, clearGroups } from './walkthrough.js';
     if (e.target.closest?.('textarea, input:not([type=range])')) return;
     if (S.mode !== 'solve') return;
     if (S.view === 'steps') {
+      if (S.anim && e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); togglePlay(); return; }
+      if (S.anim && e.key === 'Escape') { stopAnim(); return; }
       if (e.key === 'ArrowRight') { e.preventDefault(); goTo(S.pos + 1); }
       if (e.key === 'ArrowLeft') { e.preventDefault(); goTo(S.pos - 1); }
       if (e.key === 'Escape') { if (S.peek >= 0) peek(S.peek); else exitSteps(); }
