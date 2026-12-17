@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meowdoku solver</title>
+<meta name="claude:search" content="A Meowdoku solver: upload a screenshot of a cat logic puzzle board and the page finds every cat. Step through the solution one move at a time, placing cats and crossing out boxes with white ✕ marks, or tap a cat to see why it goes there. Pastel tile board with tuxedo cats, a step slider and an explanation panel, like a Star Battle or Queens puzzle solver.">
+<meta name="description" content="Upload a screenshot of a Meowdoku board and get the solution, with a step-by-step explanation for every cat.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%23232028' d='M13 56C11 41 15 25 21 12L40 26C46 24.6 54 24.6 60 26L79 12C85 25 89 41 87 56C87 76 70 89 50 89C30 89 13 76 13 56Z'/%3E%3Cpath fill='%23fff' d='M50 33C46.5 33 44.5 42 43.5 51C31 53 23 61 25 71C28 83 41 89 50 89C59 89 72 83 75 71C77 61 69 53 56.5 51C55.5 42 53.5 33 50 33Z'/%3E%3Ccircle cx='33' cy='53' r='9' fill='%23fff'/%3E%3Ccircle cx='67' cy='53' r='9' fill='%23fff'/%3E%3Ccircle cx='34' cy='54' r='6' fill='%231b1920'/%3E%3Ccircle cx='68' cy='54' r='6' fill='%231b1920'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" class="defs" aria-hidden="true">
+  <defs>
+    <symbol id="cat" viewBox="0 0 100 100">
+      <path d="M13 56C11 41 15 25 21 12L40 26C46 24.6 54 24.6 60 26L79 12C85 25 89 41 87 56C87 76 70 89 50 89C30 89 13 76 13 56Z" fill="#fff" stroke="#fff" stroke-width="7" stroke-linejoin="round"/>
+      <path d="M13 56C11 41 15 25 21 12L40 26C46 24.6 54 24.6 60 26L79 12C85 25 89 41 87 56C87 76 70 89 50 89C30 89 13 76 13 56Z" fill="#232028"/>
+      <path d="M23 21L35 30L26 38ZM77 21L65 30L74 38Z" fill="#f2a5b9"/>
+      <path d="M50 33C46.5 33 44.5 42 43.5 51C31 53 23 61 25 71C28 83 41 89 50 89C59 89 72 83 75 71C77 61 69 53 56.5 51C55.5 42 53.5 33 50 33Z" fill="#fff"/>
+      <circle cx="33" cy="53" r="9.2" fill="#fff"/>
+      <circle cx="67" cy="53" r="9.2" fill="#fff"/>
+      <circle cx="34" cy="54" r="6.2" fill="#1b1920"/>
+      <circle cx="68" cy="54" r="6.2" fill="#1b1920"/>
+      <circle cx="36.3" cy="51.4" r="2.2" fill="#fff"/>
+      <circle cx="70.3" cy="51.4" r="2.2" fill="#fff"/>
+      <ellipse cx="32" cy="69" rx="4.6" ry="2.6" fill="#f7b3c5"/>
+      <ellipse cx="68" cy="69" rx="4.6" ry="2.6" fill="#f7b3c5"/>
+      <path d="M46.5 63.5h7l-3.5 4Z" fill="#ef8fa8"/>
+      <path d="M50 67.5q-3.2 4.2-7 2.2M50 67.5q3.2 4.2 7 2.2" stroke="#3a3340" stroke-width="2" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <!-- livelier colors for the screenshot, to match the redrawn board -->
+    <filter id="vivid" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="1.4"/></filter>
+  </defs>
+</svg>
+
+<header class="band">
+  <div class="wrap head">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><use href="#cat"/></svg>
+      <div>
+        <h1>Meowdoku solver</h1>
+        <p>Upload a screenshot of your board. Watch it get solved step by step, or tap any cat to see why it goes there.</p>
+      </div>
+    </div>
+    <div class="actions">
+      <label class="btn primary" for="file">Upload screenshot</label>
+      <input id="file" type="file" accept="image/*" class="sr">
+      <button id="sample" class="btn" type="button">New sample</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap layout">
+  <section class="stage" aria-label="Board">
+    <div class="frame" id="frame">
+      <svg id="board" viewBox="0 0 100 100" role="group" aria-label="Solved board">
+        <image id="photo" x="0" y="0" width="100" height="100" preserveAspectRatio="none" filter="url(#vivid)"/>
+        <g id="overlay"></g>
+      </svg>
+      <div class="busy" id="busy" hidden><span class="spin"></span><span id="busyText">Reading the board…</span></div>
+      <div class="dropping" id="dropping" hidden>Drop the screenshot to solve it</div>
+    </div>
+    <div class="stepbar" id="stepbar" hidden>
+      <button class="btn round" id="sPrev" type="button" aria-label="Previous step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <input type="range" id="sRange" min="0" max="1" value="0" step="1" aria-label="Step">
+      <button class="btn round primary" id="sNext" type="button" aria-label="Next step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="btn" id="sCat" type="button">Next cat</button>
+    </div>
+    <p class="caption" id="caption"></p>
+  </section>
+  <section class="panel" id="panel" aria-live="polite"></section>
+</main>
+
+<section class="learn">
+  <div class="wrap">
+    <h2>How the solver thinks</h2>
+    <p class="rules">The rules: one cat in every row, every column and every color, and cats never touch, not even diagonally. The solver only uses moves a person could make, always the simplest one available, and prefers a move that leads straight to the next cat.</p>
+    <ol class="moves">
+      <li><b>Cat found</b><span>A color, row or column with one open box left must put its cat there.</span></li>
+      <li><b>Cross out around a cat</b><span>Once a cat is placed, cross out the rest of its row, its column, its color and the boxes touching it.</span></li>
+      <li><b>Color locked to a line</b><span>If all of a color’s open boxes sit in one row, that row’s cat is that color, so the row’s other boxes are out. It works the other way round too.</span></li>
+      <li><b>Would block</b><span>A box is out if a cat there would leave some color, row or column with nowhere to go.</span></li>
+      <li><b>Group lock</b><span>Two colors squeezed into the same two rows use up both rows. Same for three, four and so on.</span></li>
+      <li><b>What if</b><span>Suppose a cat here, follow the forced moves, and hit a dead end: so no cat here.</span></li>
+    </ol>
+  </div>
+</section>
+
+<footer class="wrap foot">
+  <p>Runs entirely in your browser: your screenshot never leaves your device. A fan-made helper, not affiliated with the Meowdoku app.</p>
+</footer>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

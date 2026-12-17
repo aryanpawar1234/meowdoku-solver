@@ -1,0 +1,15 @@
+{
+  "name": "meowdoku-solver",
+  "version": "1.0.0",
+  "description": "Upload a screenshot of a Meowdoku board, get the solution with a step-by-step explanation for every cat.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/",
+    "serve": "python3 -m http.server 8080"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}
