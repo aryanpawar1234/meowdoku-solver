@@ -253,9 +253,6 @@ import { buildMoves, cellRanges, clearGroups, whatIfFrames } from './walkthrough
     }
     $('caption').textContent = stepping ? stepCaption() : S.caption;
     if (S.anim) updateAnimPanel(); // its caption follows the animation
-    try {
-      window.claude?.hot?.snapshot?.(() => (S.source === 'sample' ? { seed: S.seed, sel: S.sel, view: S.view, pos: S.pos } : {}));
-    } catch { /* optional */ }
   }
 
   function renderOverlay() {
@@ -832,12 +829,5 @@ import { buildMoves, cellRanges, clearGroups, whatIfFrames } from './walkthrough
 
   // -------------------------------------------------------------- start --
 
-  async function start(saved = {}) {
-    await makeSample(Number.isFinite(saved.seed) ? saved.seed : DEFAULT_SEED);
-    if (saved.view === 'steps' && Number.isInteger(saved.pos)) goTo(saved.pos);
-    else if (Number.isInteger(saved.sel) && saved.sel >= 0 && saved.sel < S.cats.length) selectCat(saved.sel);
-  }
-  const hot = window.claude?.hot;
-  if (hot?.ready) hot.ready((d) => start(d || {}));
-  else start(hot?.data ?? {});
+  makeSample(DEFAULT_SEED);
 }
