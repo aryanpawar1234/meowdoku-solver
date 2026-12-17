@@ -91,7 +91,7 @@ test/               node:test suites
 
 ## Deploying
 
-The repository deploys itself to GitHub Pages: in the repository settings, under **Pages**, set the source to **GitHub Actions**. Every push to `main` runs the tests and publishes the site.
+The repository deploys itself to GitHub Pages: in the repository settings, under **Pages**, set the source to **GitHub Actions**. Every push to `main` runs the tests and publishes the site
 
 ## Not affiliated
 
